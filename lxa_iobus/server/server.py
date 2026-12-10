@@ -20,6 +20,7 @@ from aiohttp.web import (
 from lxa_iobus.lpc11xxcanisp.can_isp import CanIsp
 from lxa_iobus.lpc11xxcanisp.firmware import FIRMWARE_DIR
 from lxa_iobus.server.maybe_json_event_stream import MaybeJsonEventStream
+from lxa_iobus.server.middleware import same_origin_middleware
 
 STATIC_ROOT = os.path.join(os.path.dirname(__file__), "static")
 logger = logging.getLogger("LXAIOBusServer")
@@ -42,6 +43,9 @@ class LXAIOBusServer:
         self.state = {"low_level_nodes": {}, "low_level_nodes_state": {}, "nodes": {}}
 
         self.started = datetime.now()
+
+        # state-changing requests are guarded by same_origin_middleware
+        app.middlewares.append(same_origin_middleware)
 
         # rest api
         app.router.add_route("GET", "/server-info/", self.get_server_info)
