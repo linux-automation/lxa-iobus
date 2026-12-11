@@ -19,6 +19,8 @@ from aiohttp.web import (
 
 from lxa_iobus.lpc11xxcanisp.can_isp import CanIsp
 from lxa_iobus.lpc11xxcanisp.firmware import FIRMWARE_DIR
+from lxa_iobus.server.maybe_json_event_stream import MaybeJsonEventStream
+from lxa_iobus.server.middleware import same_origin_middleware
 
 STATIC_ROOT = os.path.join(os.path.dirname(__file__), "static")
 logger = logging.getLogger("LXAIOBusServer")
@@ -28,57 +30,6 @@ logger = logging.getLogger("LXAIOBusServer")
 # Do the former at 10Hz and the latter at 1Hz.
 EVENT_DELAY_STATUS = 1.0 / 10.0
 EVENT_DELAY_PINS = 1.0 / 1.0
-
-
-class MaybeJsonEventStream:
-    """Serve a single JSON response or an event stream based on user request
-
-    If the user sent a normal GET request: respond with a single JSON response.
-    If the user connected via `new EventSource` respond with an event stream
-    of one JSON line each.
-
-    This de-duplicates messages that encode to the same JSON to reduce network
-    traffic.
-    """
-
-    def __init__(self, request, headers=None):
-        accept = request.headers.get("Accept")
-        self.event_stream = accept == "text/event-stream"
-        self.prev_data = None
-        self.response = StreamResponse()
-        self.request = request
-
-        if headers:
-            self.response.headers.update(headers)
-
-        if self.event_stream:
-            self.response.content_type = "text/event-stream"
-            self.response.headers["Cache-Control"] = "no-cache"
-            self.response.headers["Connection"] = "keep-alive"
-            self.response.headers["X-Accel-Buffering"] = "no"
-        else:
-            self.response.content_type = "application/json"
-
-    async def push(self, message):
-        if not self.response.prepared:
-            await self.response.prepare(self.request)
-
-        data = json.dumps(message).encode()
-
-        if data == self.prev_data:
-            return False
-
-        self.prev_data = data
-
-        if self.event_stream:
-            data = b"data: " + data + b"\n\n"
-
-        try:
-            await self.response.write(data)
-        except ClientConnectionResetError:
-            return True
-
-        return not self.event_stream
 
 
 class LXAIOBusServer:
@@ -92,6 +43,9 @@ class LXAIOBusServer:
         self.state = {"low_level_nodes": {}, "low_level_nodes_state": {}, "nodes": {}}
 
         self.started = datetime.now()
+
+        # state-changing requests are guarded by same_origin_middleware
+        app.middlewares.append(same_origin_middleware)
 
         # rest api
         app.router.add_route("GET", "/server-info/", self.get_server_info)
