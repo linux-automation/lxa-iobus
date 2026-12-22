@@ -10,7 +10,7 @@ authors = [
 ]
 readme = "README.rst"
 license = { file = "LICENSE.txt" }
-dependencies = ["aiohttp~=3.8", "python-can", "janus"]
+dependencies = ["aiohttp~=3.8", "python-can>=4.0.0", "janus"]
 dynamic = ["version"]  # via setuptools_scm
 
 [project.scripts]

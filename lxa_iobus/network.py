@@ -200,13 +200,7 @@ class LxaNetwork:
                     return
 
             except CanError as e:
-                # FIXME: python-can does currently (in 3.3.4) not set e.errno
-                # so we have to fall back to __context__.
-                # A fix has already been placed in the development-branch:
-                # https://github.com/hardbyte/python-can/commit/0e0c64fd7104774dbcfe3641bd9a362ff54b2641
-                # But the latest 4.0-dev2 release does not contain this fix
-                # yet.
-                if e.__context__.errno == errno.ENOBUFS:
+                if e.error_code == errno.ENOBUFS:
                     # Send buffer is full. This can happen if there is no other
                     # device on the bus.
                     # Thus this is something normal to happen.
