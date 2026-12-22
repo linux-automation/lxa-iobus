@@ -77,6 +77,28 @@ class LxaNetwork:
 
         return False
 
+    def interface_state(self):
+        """Return "UP", "DOWN" or "BUS-OFF" based on sysfs."""
+
+        base = os.path.join("/sys/class/net/", self.interface)
+
+        try:
+            with open(os.path.join(base, "flags"), "r") as fd:
+                flags = int(fd.read(), 16)
+
+            if not flags & 0x1:  # IFF_UP
+                return "DOWN"
+
+            with open(os.path.join(base, "carrier"), "r") as fd:
+                carrier = fd.read().strip() == "1"
+
+        except (OSError, ValueError):
+            # Interface does not exist, or reading carrier raised EINVAL
+            # because the interface went down in the meantime.
+            return "DOWN"
+
+        return "UP" if carrier else "BUS-OFF"
+
     async def await_interface_is_up(self):
         while self._running:
             if self.interface_is_up():
