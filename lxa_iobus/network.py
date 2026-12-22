@@ -117,10 +117,13 @@ class LxaNetwork:
             await asyncio.sleep(0.1)
 
     async def update_interface_state(self):
-        while self._running:
-            self._interface_state = self.interface_is_up()
-
-            if not self._interface_state:
+        """
+        While the network is running and neither send() nor recv() have reset the internal interface state:
+        Check the interface state and set it down if it goes down.
+        """
+        while self._running and self._interface_state:
+            if not self.interface_is_up():
+                self._interface_state = False
                 return
 
             await asyncio.sleep(1)
@@ -182,6 +185,10 @@ class LxaNetwork:
             )
 
     # CAN send and receive threads ############################################
+    def _handle_interface_down(self, direction):
+        logger.warning("%s: interface %s went down", direction, self.interface)
+        self._interface_state = False
+
     def send(self):
         while True:
             try:
@@ -200,7 +207,12 @@ class LxaNetwork:
                     return
 
             except CanError as e:
-                if e.error_code == errno.ENOBUFS:
+                if e.error_code == errno.ENETDOWN:
+                    self._handle_interface_down("tx")
+
+                    return
+
+                elif e.error_code == errno.ENOBUFS:
                     # Send buffer is full. This can happen if there is no other
                     # device on the bus.
                     # Thus this is something normal to happen.
@@ -257,6 +269,17 @@ class LxaNetwork:
 
                     else:
                         logger.warn(f"rx: got sdo response for unknown node id {node_id}")
+
+            except CanError as e:
+                if e.error_code == errno.ENETDOWN:
+                    self._handle_interface_down("rx")
+
+                    return
+
+                logger.exception("rx: crashed with unhandled error %s", e)
+                logger.error("rx: shutdown! Stopping application.")
+                # ask async to stop our application
+                os.kill(os.getpid(), signal.SIGTERM)
 
             except Exception as e:
                 logger.exception("rx: crashed with unhandled error %s", e)
