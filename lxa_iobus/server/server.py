@@ -150,7 +150,10 @@ class LXAIOBusServer:
             "hostname": os.uname()[1],
             "started": str(self.started),
             "can_interface": self.network.interface,
+            # can_interface_is_up is a legacy entry and has been replaced by can_interface_state in the frontend.
+            # It is kept here in case it is consumed by any external clients.
             "can_interface_is_up": self.network.interface_is_up(),
+            "can_interface_state": self.network.interface_state(),
             "lss_state": self.network.lss_state.value,
             "can_tx_error": self.network.tx_error,
         }

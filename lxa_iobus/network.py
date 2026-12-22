@@ -77,6 +77,28 @@ class LxaNetwork:
 
         return False
 
+    def interface_state(self):
+        """Return "UP", "DOWN" or "BUS-OFF" based on sysfs."""
+
+        base = os.path.join("/sys/class/net/", self.interface)
+
+        try:
+            with open(os.path.join(base, "flags"), "r") as fd:
+                flags = int(fd.read(), 16)
+
+            if not flags & 0x1:  # IFF_UP
+                return "DOWN"
+
+            with open(os.path.join(base, "carrier"), "r") as fd:
+                carrier = fd.read().strip() == "1"
+
+        except (OSError, ValueError):
+            # Interface does not exist, or reading carrier raised EINVAL
+            # because the interface went down in the meantime.
+            return "DOWN"
+
+        return "UP" if carrier else "BUS-OFF"
+
     async def await_interface_is_up(self):
         while self._running:
             if self.interface_is_up():
@@ -95,10 +117,13 @@ class LxaNetwork:
             await asyncio.sleep(0.1)
 
     async def update_interface_state(self):
-        while self._running:
-            self._interface_state = self.interface_is_up()
-
-            if not self._interface_state:
+        """
+        While the network is running and neither send() nor recv() have reset the internal interface state:
+        Check the interface state and set it down if it goes down.
+        """
+        while self._running and self._interface_state:
+            if not self.interface_is_up():
+                self._interface_state = False
                 return
 
             await asyncio.sleep(1)
@@ -160,6 +185,10 @@ class LxaNetwork:
             )
 
     # CAN send and receive threads ############################################
+    def _handle_interface_down(self, direction):
+        logger.warning("%s: interface %s went down", direction, self.interface)
+        self._interface_state = False
+
     def send(self):
         while True:
             try:
@@ -178,13 +207,12 @@ class LxaNetwork:
                     return
 
             except CanError as e:
-                # FIXME: python-can does currently (in 3.3.4) not set e.errno
-                # so we have to fall back to __context__.
-                # A fix has already been placed in the development-branch:
-                # https://github.com/hardbyte/python-can/commit/0e0c64fd7104774dbcfe3641bd9a362ff54b2641
-                # But the latest 4.0-dev2 release does not contain this fix
-                # yet.
-                if e.__context__.errno == errno.ENOBUFS:
+                if e.error_code == errno.ENETDOWN:
+                    self._handle_interface_down("tx")
+
+                    return
+
+                elif e.error_code == errno.ENOBUFS:
                     # Send buffer is full. This can happen if there is no other
                     # device on the bus.
                     # Thus this is something normal to happen.
@@ -241,6 +269,17 @@ class LxaNetwork:
 
                     else:
                         logger.warn(f"rx: got sdo response for unknown node id {node_id}")
+
+            except CanError as e:
+                if e.error_code == errno.ENETDOWN:
+                    self._handle_interface_down("rx")
+
+                    return
+
+                logger.exception("rx: crashed with unhandled error %s", e)
+                logger.error("rx: shutdown! Stopping application.")
+                # ask async to stop our application
+                os.kill(os.getpid(), signal.SIGTERM)
 
             except Exception as e:
                 logger.exception("rx: crashed with unhandled error %s", e)
